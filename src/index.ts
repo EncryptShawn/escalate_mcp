@@ -13,8 +13,9 @@ import { callLLM, LLMResponse } from './llm.js';
 /**
  * Log to stderr (never to stdout as it would corrupt MCP protocol)
  */
-function logToStderr(message: string): void {
-  process.stderr.write(`${new Date().toISOString()} ${message}\n`);
+function logToStderr(message: string, label?: string): void {
+  const prefix = label ? `[${label}] ` : '';
+  process.stderr.write(`${new Date().toISOString()} ${prefix}${message}\n`);
 }
 
 /**
@@ -118,7 +119,10 @@ JSON.stringify({
         const tech = parsed.tech;
         const task = parsed.mode === 'troubleshoot' ? parsed.task : parsed.featureDescription;
         
-        logToStderr(`[${parsed.mode}] ${tech}: ${task.substring(0, 100)}...`);
+        // Log user request (first 500 characters)
+        logToStderr(`Request: ${input.substring(0, 500)}`, 'user');
+        // Keep existing mode/tech log for debugging
+        logToStderr(`[${parsed.mode}] ${tech}: ${task.substring(0, 100)}...`, 'info');
 
         // Gather enrichment context in parallel
         const [skills, context7] = await Promise.all([
@@ -126,13 +130,13 @@ JSON.stringify({
           getContext7Docs(tech, task)
         ]);
 
-        logToStderr(`Skills: ${skills.found ? 'found' : 'not found'}, Context7: ${context7.found ? 'found' : 'not found'}`);
+        logToStderr(`Skills: ${skills.found ? 'found' : 'not found'}, Context7: ${context7.found ? 'found' : 'not found'}`, 'info');
 
         // Build prompt
         const { systemPrompt, userMessage, useWebSearch } = buildPrompt(parsed, skills, context7);
         
         if (useWebSearch) {
-          logToStderr('Web search triggered (no skills or Context7 data found)');
+          logToStderr('Web search triggered (no skills or Context7 data found)', 'info');
         }
 
         // Call LLM
@@ -141,7 +145,7 @@ JSON.stringify({
           llmResponse = await callLLM(systemPrompt, userMessage, useWebSearch);
         } catch (error) {
           const errorMessage = error instanceof Error ? error.message : 'Unknown LLM error';
-          logToStderr(`LLM call failed: ${errorMessage}`);
+          logToStderr(`LLM call failed: ${errorMessage}`, 'error');
           return {
             content: [{
               type: 'text' as const,
@@ -151,7 +155,7 @@ JSON.stringify({
           };
         }
 
-        logToStderr(`LLM done: ${llmResponse.model}, tokens: ${llmResponse.usage?.promptTokens || '?'}+${llmResponse.usage?.completionTokens || '?'}`);
+        logToStderr(`LLM done: ${llmResponse.model}, tokens: ${llmResponse.usage?.promptTokens || '?'}+${llmResponse.usage?.completionTokens || '?'}`, 'info');
 
         // Build metadata header
         const metadataHeader = buildMetadataHeader(
@@ -164,6 +168,9 @@ JSON.stringify({
         // Combine header with LLM response
         const fullResponse = metadataHeader + llmResponse.content;
 
+        // Log assistant response (first 500 characters)
+        logToStderr(`Response: ${fullResponse.substring(0, 500)}`, 'assistant');
+
         return {
           content: [{
             type: 'text' as const,
@@ -172,7 +179,7 @@ JSON.stringify({
         };
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-        logToStderr(`Unexpected error in advise tool: ${errorMessage}`);
+        logToStderr(`Unexpected error in advise tool: ${errorMessage}`, 'error');
         return {
           content: [{
             type: 'text' as const,
@@ -187,11 +194,11 @@ JSON.stringify({
   // Connect to stdio transport
   const transport = new StdioServerTransport();
   await server.connect(transport);
-  logToStderr('Coding Advisor MCP server started');
+  logToStderr('Coding Advisor MCP server started', 'info');
 }
 
 // Start the server
 main().catch(error => {
-  logToStderr(`Fatal error: ${error instanceof Error ? error.message : String(error)}`);
+  logToStderr(`Fatal error: ${error instanceof Error ? error.message : String(error)}`, 'error');
   process.exit(1);
 });
